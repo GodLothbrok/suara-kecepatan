@@ -32,6 +32,8 @@ jobs:
           cp app_src/pubspec.yaml _app/pubspec.yaml
           rm -rf _app/lib
           cp -r app_src/lib _app/lib
+          mkdir -p _app/assets
+          cp -r app_src/assets/icon _app/assets/icon
           cp app_src/AndroidManifest.xml _app/android/app/src/main/AndroidManifest.xml
 
       - name: Set minSdk 33 (Android 13+)
@@ -48,6 +50,10 @@ jobs:
         working-directory: _app
         run: flutter pub get
 
+      - name: Buat ikon launcher
+        working-directory: _app
+        run: dart run flutter_launcher_icons
+
       - name: Bangun APK
         working-directory: _app
         run: flutter build apk --release
@@ -57,4 +63,3 @@ jobs:
         with:
           name: suara-kecepatan-apk
           path: _app/build/app/outputs/flutter-apk/app-release.apk
-
