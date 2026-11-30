@@ -42,6 +42,8 @@ class _SpeedPageState extends State<SpeedPage> {
   bool _speaking = false;
   int _intervalSec = 10;
   double _rate = 1.0; // kecepatan suara: 0.5x - 1.5x
+  List<_VoiceOption> _voices = [];
+  String _voiceName = ''; // '' = otomatis (suara bawaan bahasa Indonesia)
   String _status = 'Siap. Tekan MULAI.';
   DateTime _lastSpoken = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -60,6 +62,7 @@ class _SpeedPageState extends State<SpeedPage> {
         await _tts.setVolume(1.0);
         await _tts.awaitSpeakCompletion(true);
         _ttsReady = true;
+        await _loadVoices();
       } else {
         _status = 'Suara bahasa Indonesia belum terpasang di HP ini. '
             'Pasang data suara Indonesia di pengaturan Text-to-speech.';
@@ -68,6 +71,51 @@ class _SpeedPageState extends State<SpeedPage> {
       _status = 'TTS gagal disiapkan: $e';
     }
     if (mounted) setState(() {});
+  }
+
+  // Ambil semua suara bahasa Indonesia yang terpasang di HP.
+  Future<void> _loadVoices() async {
+    try {
+      final raw = await _tts.getVoices;
+      final found = <Map<String, String>>[];
+      if (raw is List) {
+        for (final v in raw) {
+          if (v is! Map) continue;
+          final name = '${v['name']}';
+          final locale = '${v['locale']}';
+          final l = locale.toLowerCase().replaceAll('_', '-');
+          if (l == 'id' || l.startsWith('id-') || l.startsWith('in-')) {
+            found.add({'name': name, 'locale': locale});
+          }
+        }
+      }
+      found.sort((a, b) => a['name']!.compareTo(b['name']!));
+      _voices = [
+        for (var i = 0; i < found.length; i++)
+          _VoiceOption.from(i + 1, found[i]['name']!, found[i]['locale']!),
+      ];
+    } catch (_) {
+      _voices = [];
+    }
+  }
+
+  Future<void> _selectVoice(String name) async {
+    setState(() => _voiceName = name);
+    if (!_ttsReady) return;
+    try {
+      if (name.isEmpty) {
+        await _tts.setLanguage('id-ID');
+      } else {
+        final opt = _voices.firstWhere((v) => v.name == name);
+        await _tts.setVoice({'name': opt.name, 'locale': opt.locale});
+      }
+      await _tts.setSpeechRate(_ttsRate(_rate));
+      await _tts.stop();
+      _speaking = false;
+      await _speak('Contoh suara. 60 kilometer per jam');
+    } catch (e) {
+      if (mounted) setState(() => _status = 'Gagal mengganti suara: $e');
+    }
   }
 
   // Di flutter_tts (Android) nilai 0.5 setara kecepatan normal (1.0x).
@@ -228,6 +276,53 @@ class _SpeedPageState extends State<SpeedPage> {
                 ),
               ),
               ListTile(
+                title: const Text('Suara'),
+                subtitle: _voices.isEmpty
+                    ? const Text(
+                        'Daftar suara tidak terdeteksi. Memakai suara bawaan.')
+                    : DropdownButton<String>(
+                        isExpanded: true,
+                        itemHeight: 64,
+                        value: _voiceName,
+                        selectedItemBuilder: (context) => [
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('Otomatis (bawaan)'),
+                          ),
+                          for (final v in _voices)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(v.label,
+                                  overflow: TextOverflow.ellipsis),
+                            ),
+                        ],
+                        items: [
+                          const DropdownMenuItem<String>(
+                            value: '',
+                            child: Text('Otomatis (bawaan)'),
+                          ),
+                          for (final v in _voices)
+                            DropdownMenuItem<String>(
+                              value: v.name,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(v.label),
+                                  Text(
+                                    v.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 11, color: Colors.white54),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => _selectVoice(v ?? ''),
+                      ),
+              ),
+              ListTile(
                 title: Text('Kecepatan suara: ${_rate.toStringAsFixed(1)}x'),
                 subtitle: Slider(
                   value: _rate,
@@ -371,4 +466,29 @@ class SpeedGaugePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant SpeedGaugePainter old) =>
       old.speed != speed || old.labelColor != labelColor;
+}
+
+/// Satu pilihan suara TTS yang terpasang di HP.
+class _VoiceOption {
+  _VoiceOption(this.name, this.locale, this.label);
+
+  final String name;
+  final String locale;
+  final String label;
+
+  factory _VoiceOption.from(int index, String name, String locale) {
+    final n = name.toLowerCase();
+    var gender = '';
+    // Android tidak menyediakan data gender. Label hanya muncul jika nama
+    // suara memang memuatnya secara eksplisit.
+    if (n.contains('female') || n.contains('wanita') || n.contains('perempuan')) {
+      gender = ' · wanita';
+    } else if (n.contains('male') || n.contains('pria') || n.contains('laki')) {
+      gender = ' · pria';
+    }
+    final mode = n.contains('network')
+        ? ' · online'
+        : (n.contains('local') ? ' · offline' : '');
+    return _VoiceOption(name, locale, 'Suara $index$gender$mode');
+  }
 }
