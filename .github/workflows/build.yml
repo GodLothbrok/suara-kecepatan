@@ -68,12 +68,49 @@ jobs:
           EOF
           dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
 
+      - name: Periksa secret tanda tangan
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Secret $v belum diisi (Settings > Secrets and variables > Actions)"
+              exit 1
+            fi
+          done
+
       - name: Bangun APK
         working-directory: _app
-        run: flutter build apk --release
+        run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
 
-      - name: Ganti nama APK
-        run: cp _app/build/app/outputs/flutter-apk/app-release.apk CebongSpeed.apk
+      - name: Tanda tangani APK dengan kunci tetap
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
+          echo "Memakai build-tools: $BT"
+
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+          "$BT/zipalign" -f -p 4 _app/build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/aligned.apk"
+
+          "$BT/apksigner" sign \
+            --ks "$RUNNER_TEMP/release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out CebongSpeed.apk \
+            "$RUNNER_TEMP/aligned.apk"
+
+          "$BT/apksigner" verify --print-certs CebongSpeed.apk
+          rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Unggah APK
         uses: actions/upload-artifact@v4
