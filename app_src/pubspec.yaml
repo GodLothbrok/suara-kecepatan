@@ -1,5 +1,5 @@
-name: suara_kecepatan
-description: Speedometer GPS dengan suara bahasa Indonesia
+name: cebongciater
+description: CebongSpeed - speedometer GPS dengan suara bahasa Indonesia
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,16 +13,5 @@ dependencies:
   flutter_tts: ^4.2.0
   permission_handler: ^11.3.1
 
-dev_dependencies:
-  flutter_launcher_icons: ^0.14.1
-
 flutter:
   uses-material-design: true
-
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "assets/icon/icon.png"
-  adaptive_icon_background: "#0D1B2A"
-  adaptive_icon_foreground: "assets/icon/icon_fg.png"
-  min_sdk_android: 33
