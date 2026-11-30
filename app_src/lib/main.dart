@@ -41,6 +41,7 @@ class _SpeedPageState extends State<SpeedPage> {
   bool _ttsReady = false;
   bool _speaking = false;
   int _intervalSec = 10;
+  double _rate = 1.0; // kecepatan suara: 0.5x - 1.5x
   String _status = 'Siap. Tekan MULAI.';
   DateTime _lastSpoken = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -55,7 +56,7 @@ class _SpeedPageState extends State<SpeedPage> {
       final available = await _tts.isLanguageAvailable('id-ID');
       if (available == true || available == 1) {
         await _tts.setLanguage('id-ID');
-        await _tts.setSpeechRate(0.5);
+        await _tts.setSpeechRate(_ttsRate(_rate));
         await _tts.setVolume(1.0);
         await _tts.awaitSpeakCompletion(true);
         _ttsReady = true;
@@ -67,6 +68,16 @@ class _SpeedPageState extends State<SpeedPage> {
       _status = 'TTS gagal disiapkan: $e';
     }
     if (mounted) setState(() {});
+  }
+
+  // Di flutter_tts (Android) nilai 0.5 setara kecepatan normal (1.0x).
+  double _ttsRate(double multiplier) => 0.5 * multiplier;
+
+  Future<void> _applyRate() async {
+    if (!_ttsReady) return;
+    try {
+      await _tts.setSpeechRate(_ttsRate(_rate));
+    } catch (_) {}
   }
 
   Future<void> _speak(String text) async {
@@ -164,10 +175,15 @@ class _SpeedPageState extends State<SpeedPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Suara Kecepatan')),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
               const SizedBox(height: 8),
               SizedBox(
                 width: 260,
@@ -215,6 +231,19 @@ class _SpeedPageState extends State<SpeedPage> {
                   onChanged: (v) => setState(() => _intervalSec = v ?? 10),
                 ),
               ),
+              ListTile(
+                title: Text('Kecepatan suara: ${_rate.toStringAsFixed(1)}x'),
+                subtitle: Slider(
+                  value: _rate,
+                  min: 0.5,
+                  max: 1.5,
+                  divisions: 10,
+                  label: '${_rate.toStringAsFixed(1)}x',
+                  onChanged: (v) => setState(
+                      () => _rate = double.parse(v.toStringAsFixed(1))),
+                  onChangeEnd: (_) => _applyRate(),
+                ),
+              ),
               Row(
                 children: [
                   Expanded(
@@ -234,7 +263,11 @@ class _SpeedPageState extends State<SpeedPage> {
                   ),
                 ],
               ),
-            ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
