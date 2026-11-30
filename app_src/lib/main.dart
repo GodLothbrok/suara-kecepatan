@@ -47,6 +47,7 @@ class _SpeedPageState extends State<SpeedPage> {
   List<_VoiceOption> _voices = [];
   int _totalVoices = 0;
   String _voiceDebug = '';
+  bool _batteryOk = true; // false = masih dibatasi optimasi baterai
   TripStats? _trip; // perjalanan yang sedang berjalan
   TripStats? _lastTrip; // perjalanan terakhir yang tersimpan
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
@@ -59,6 +60,7 @@ class _SpeedPageState extends State<SpeedPage> {
     super.initState();
     _initTts();
     _loadLast();
+    _checkBattery();
   }
 
   Future<void> _initTts() async {
@@ -184,6 +186,20 @@ class _SpeedPageState extends State<SpeedPage> {
 
   String _speedText() => '${_kmh.round()} kilometer per jam';
 
+  Future<void> _checkBattery() async {
+    try {
+      final st = await Permission.ignoreBatteryOptimizations.status;
+      if (mounted) setState(() => _batteryOk = st.isGranted);
+    } catch (_) {}
+  }
+
+  Future<void> _askBattery() async {
+    try {
+      await Permission.ignoreBatteryOptimizations.request();
+    } catch (_) {}
+    await _checkBattery();
+  }
+
   Future<void> _loadLast() async {
     final trips = await TripStore.load();
     if (!mounted) return;
@@ -307,37 +323,60 @@ class _SpeedPageState extends State<SpeedPage> {
           padding: const EdgeInsets.all(20),
           child: Column(
             children: [
-              SizedBox(
-                width: 300,
-                height: 300,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(end: _kmh),
-                  duration: const Duration(milliseconds: 600),
-                  curve: Curves.easeOut,
-                  builder: (context, animated, child) => CustomPaint(
-                    painter: SpeedGaugePainter(
-                      speed: animated,
-                      labelColor: labelColor,
-                    ),
-                    child: child,
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _kmh.round().toString(),
-                          style: const TextStyle(
-                              fontSize: 64, fontWeight: FontWeight.bold),
+              // RepaintBoundary: animasi jarum tidak ikut menggambar ulang
+              // seluruh halaman, dan skala statis tidak digambar ulang.
+              RepaintBoundary(
+                child: SizedBox(
+                  width: 300,
+                  height: 300,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          size: const Size(300, 300),
+                          painter: GaugeScalePainter(labelColor: labelColor),
                         ),
-                        const Text('km/jam', style: TextStyle(fontSize: 18)),
-                      ],
-                    ),
+                      ),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: _kmh),
+                        duration: const Duration(milliseconds: 600),
+                        curve: Curves.easeOut,
+                        builder: (context, animated, _) => CustomPaint(
+                          size: const Size(300, 300),
+                          painter: GaugeProgressPainter(speed: animated),
+                        ),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _kmh.round().toString(),
+                            style: const TextStyle(
+                                fontSize: 64, fontWeight: FontWeight.bold),
+                          ),
+                          const Text('km/jam', style: TextStyle(fontSize: 18)),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
               const SizedBox(height: 16),
               Text(_status, textAlign: TextAlign.center),
+              if (!_batteryOk) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.battery_alert),
+                    title: const Text('Izinkan berjalan di latar belakang'),
+                    subtitle: const Text(
+                        'Agar suara tidak terputus saat layar mati. '
+                        'Samsung sering membatasi aplikasi di latar belakang.'),
+                    onTap: _askBattery,
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               SwitchListTile(
                 title: const Text('Suara aktif'),
@@ -488,75 +527,66 @@ class _SpeedPageState extends State<SpeedPage> {
   }
 }
 
-/// Speedometer melingkar 0-150 km/jam, busur 270 derajat (celah di bawah).
-/// Gradasi: hijau di 0, kuning di 70, merah di 120 (tetap merah sampai 150).
-/// Bagian yang sudah tercapai berwarna penuh, sisanya transparan 40%.
-class SpeedGaugePainter extends CustomPainter {
-  SpeedGaugePainter({required this.speed, required this.labelColor});
-
-  final double speed; // km/jam
-  final Color labelColor;
-
+/// Geometri dan warna gauge 0-150 km/jam (dipakai bersama oleh dua painter).
+/// Busur 270 derajat (celah di bawah). Gradasi: hijau di 0, kuning di 70,
+/// merah di 120 (tetap merah sampai 150).
+class _Gauge {
   static const double maxSpeed = 150;
   static const double yellowAt = 70;
   static const double redAt = 120;
 
-  static const double _startAngle = 3 * math.pi / 4; // 135 derajat (kiri bawah)
-  static const double _sweepAngle = 3 * math.pi / 2; // 270 derajat
-  static const double _strokeWidth = 16;
+  static const double startAngle = 3 * math.pi / 4; // 135 derajat (kiri bawah)
+  static const double sweepAngle = 3 * math.pi / 2; // 270 derajat
+  static const double strokeWidth = 16;
 
-  static const Color _green = Color(0xFF00C853);
-  static const Color _yellow = Color(0xFFFFD600);
-  static const Color _red = Color(0xFFFF1744);
+  static const Color green = Color(0xFF00C853);
+  static const Color yellow = Color(0xFFFFD600);
+  static const Color red = Color(0xFFFF1744);
 
-  Shader _gradientShader(Rect rect, {required int alpha}) {
+  static Rect arcRect(Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2 - strokeWidth / 2 - 2;
+    return Rect.fromCircle(center: center, radius: radius);
+  }
+
+  static Shader shader(Rect rect, {required int alpha}) {
     return SweepGradient(
       startAngle: 0,
-      endAngle: _sweepAngle,
+      endAngle: sweepAngle,
       colors: [
-        _green.withAlpha(alpha),
-        _yellow.withAlpha(alpha),
-        _red.withAlpha(alpha),
-        _red.withAlpha(alpha),
+        green.withAlpha(alpha),
+        yellow.withAlpha(alpha),
+        red.withAlpha(alpha),
+        red.withAlpha(alpha),
       ],
       stops: const [0.0, yellowAt / maxSpeed, redAt / maxSpeed, 1.0],
-      transform: const GradientRotation(_startAngle),
+      transform: const GradientRotation(startAngle),
     ).createShader(rect);
   }
+}
+
+/// Lapisan STATIS: skala penuh transparan 40%, garis skala, dan angka.
+/// Hanya digambar ulang jika warna teks berubah (tidak ikut animasi jarum).
+class GaugeScalePainter extends CustomPainter {
+  GaugeScalePainter({required this.labelColor});
+
+  final Color labelColor;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final arcRadius = size.shortestSide / 2 - _strokeWidth / 2 - 2;
-    final rect = Rect.fromCircle(center: center, radius: arcRadius);
-
-    // Skala penuh: gradasi dengan transparansi 40% (alpha 102 dari 255).
+    final rect = _Gauge.arcRect(size);
     final faintPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
-      ..shader = _gradientShader(rect, alpha: 102);
-    canvas.drawArc(rect, _startAngle, _sweepAngle, false, faintPaint);
+      ..strokeWidth = _Gauge.strokeWidth
+      ..shader = _Gauge.shader(rect, alpha: 102); // 40% dari 255
+    canvas.drawArc(rect, _Gauge.startAngle, _Gauge.sweepAngle, false, faintPaint);
 
-    // Bagian yang sudah tercapai: gradasi penuh (tidak transparan).
-    final fraction = (speed / maxSpeed).clamp(0.0, 1.0);
-    final sweep = _sweepAngle * fraction;
-    if (sweep > 0.002) {
-      final solidPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = _strokeWidth
-        ..shader = _gradientShader(rect, alpha: 255);
-      canvas.drawArc(rect, _startAngle, sweep, false, solidPaint);
-    }
-
-    _drawTicksAndLabels(canvas, center, arcRadius);
-  }
-
-  void _drawTicksAndLabels(Canvas canvas, Offset center, double arcRadius) {
-    final tickOuter = arcRadius - _strokeWidth / 2 - 4;
+    final center = size.center(Offset.zero);
+    final tickOuter = rect.width / 2 - _Gauge.strokeWidth / 2 - 4;
     final tickPaint = Paint()..strokeCap = StrokeCap.round;
 
-    for (var v = 0; v <= maxSpeed.toInt(); v += 10) {
-      final angle = _startAngle + _sweepAngle * (v / maxSpeed);
+    for (var v = 0; v <= _Gauge.maxSpeed.toInt(); v += 10) {
+      final angle = _Gauge.startAngle + _Gauge.sweepAngle * (v / _Gauge.maxSpeed);
       final dir = Offset(math.cos(angle), math.sin(angle));
       final major = v % 30 == 0;
       final tickLength = major ? 12.0 : 6.0;
@@ -589,33 +619,40 @@ class SpeedGaugePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant SpeedGaugePainter old) =>
-      old.speed != speed || old.labelColor != labelColor;
+  bool shouldRepaint(covariant GaugeScalePainter old) =>
+      old.labelColor != labelColor;
 }
 
-/// Satu pilihan suara TTS yang terpasang di HP.
-class _VoiceOption {
-  _VoiceOption(this.name, this.locale, this.label);
+/// Lapisan DINAMIS: hanya busur yang sudah tercapai (warna penuh).
+/// Shader gradasi disimpan (cache) agar tidak dibuat ulang tiap frame.
+class GaugeProgressPainter extends CustomPainter {
+  GaugeProgressPainter({required this.speed});
 
-  final String name;
-  final String locale;
-  final String label;
+  final double speed; // km/jam
 
-  factory _VoiceOption.from(int index, String name, String locale) {
-    final n = name.toLowerCase();
-    var gender = '';
-    // Android tidak menyediakan data gender. Label hanya muncul jika nama
-    // suara memang memuatnya secara eksplisit.
-    if (n.contains('female') || n.contains('wanita') || n.contains('perempuan')) {
-      gender = ' · wanita';
-    } else if (n.contains('male') || n.contains('pria') || n.contains('laki')) {
-      gender = ' · pria';
+  static Rect? _cachedRect;
+  static Shader? _cachedShader;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fraction = (speed / _Gauge.maxSpeed).clamp(0.0, 1.0);
+    final sweep = _Gauge.sweepAngle * fraction;
+    if (sweep <= 0.002) return;
+
+    final rect = _Gauge.arcRect(size);
+    if (_cachedShader == null || _cachedRect != rect) {
+      _cachedRect = rect;
+      _cachedShader = _Gauge.shader(rect, alpha: 255);
     }
-    final mode = n.contains('network')
-        ? ' · online'
-        : (n.contains('local') ? ' · offline' : '');
-    return _VoiceOption(name, locale, 'Suara $index$gender$mode');
+    final solidPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _Gauge.strokeWidth
+      ..shader = _cachedShader;
+    canvas.drawArc(rect, _Gauge.startAngle, sweep, false, solidPaint);
   }
+
+  @override
+  bool shouldRepaint(covariant GaugeProgressPainter old) => old.speed != speed;
 }
 
 // ---------------------------------------------------------------------------
