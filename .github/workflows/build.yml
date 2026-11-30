@@ -11,6 +11,17 @@ jobs:
     steps:
       - name: Ambil kode
         uses: actions/checkout@v4
+        
+      - name: Periksa berkas sumber
+        run: |
+          echo "Branch : $GITHUB_REF_NAME"
+          echo "Commit : $(git log -1 --format='%h %s')"
+          echo "Berkas : $(wc -l < app_src/lib/main.dart) baris"
+          md5sum app_src/lib/main.dart
+          if ! grep -n "class _VoiceOption" app_src/lib/main.dart; then
+            echo "::error::class _VoiceOption TIDAK ADA di app_src/lib/main.dart pada commit ini"
+            exit 1
+          fi
 
       - name: Pasang Java 17
         uses: actions/setup-java@v4
