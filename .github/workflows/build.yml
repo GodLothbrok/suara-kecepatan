@@ -25,7 +25,7 @@ jobs:
           cache: true
 
       - name: Buat kerangka proyek Android
-        run: flutter create --platforms=android --org id.suara --project-name suara_kecepatan _app
+        run: flutter create --platforms=android --org com.speedometer --project-name cebongciater _app
 
       - name: Salin kode aplikasi ke kerangka
         run: |
@@ -35,6 +35,9 @@ jobs:
           mkdir -p _app/assets
           cp -r app_src/assets/icon _app/assets/icon
           cp app_src/AndroidManifest.xml _app/android/app/src/main/AndroidManifest.xml
+
+      - name: Tampilkan ID aplikasi
+        run: grep -rn "applicationId\|namespace" _app/android/app/build.gradle* || true
 
       - name: Set minSdk 33 (Android 13+)
         working-directory: _app/android/app
@@ -69,8 +72,11 @@ jobs:
         working-directory: _app
         run: flutter build apk --release
 
+      - name: Ganti nama APK
+        run: cp _app/build/app/outputs/flutter-apk/app-release.apk CebongSpeed.apk
+
       - name: Unggah APK
         uses: actions/upload-artifact@v4
         with:
-          name: suara-kecepatan-apk
-          path: _app/build/app/outputs/flutter-apk/app-release.apk
+          name: CebongSpeed-apk
+          path: CebongSpeed.apk
