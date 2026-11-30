@@ -1,0 +1,17 @@
+name: suara_kecepatan
+description: Speedometer GPS dengan suara bahasa Indonesia
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.3.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  geolocator: ^13.0.2
+  flutter_tts: ^4.2.0
+  permission_handler: ^11.3.1
+
+flutter:
+  uses-material-design: true
