@@ -655,6 +655,31 @@ class GaugeProgressPainter extends CustomPainter {
   bool shouldRepaint(covariant GaugeProgressPainter old) => old.speed != speed;
 }
 
+/// Satu pilihan suara TTS yang terpasang di HP.
+class _VoiceOption {
+  _VoiceOption(this.name, this.locale, this.label);
+
+  final String name;
+  final String locale;
+  final String label;
+
+  factory _VoiceOption.from(int index, String name, String locale) {
+    final n = name.toLowerCase();
+    var gender = '';
+    // Android tidak menyediakan data gender. Label hanya muncul jika nama
+    // suara memang memuatnya secara eksplisit.
+    if (n.contains('female') || n.contains('wanita') || n.contains('perempuan')) {
+      gender = ' · wanita';
+    } else if (n.contains('male') || n.contains('pria') || n.contains('laki')) {
+      gender = ' · pria';
+    }
+    final mode = n.contains('network')
+        ? ' · online'
+        : (n.contains('local') ? ' · offline' : '');
+    return _VoiceOption(name, locale, 'Suara $index$gender$mode');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Statistik perjalanan
 // ---------------------------------------------------------------------------
