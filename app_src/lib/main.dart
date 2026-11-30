@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -29,7 +30,6 @@ class SpeedPage extends StatefulWidget {
 }
 
 class _SpeedPageState extends State<SpeedPage> {
-  static const double _maxKmh = 200;
   static const List<int> _intervals = [5, 10, 15, 30, 60];
 
   final FlutterTts _tts = FlutterTts();
@@ -171,50 +171,46 @@ class _SpeedPageState extends State<SpeedPage> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final labelColor = Theme.of(context).colorScheme.onSurface;
     return Scaffold(
       appBar: AppBar(title: const Text('Suara Kecepatan')),
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-              const SizedBox(height: 8),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
               SizedBox(
-                width: 260,
-                height: 260,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    SizedBox.expand(
-                      child: CircularProgressIndicator(
-                        value: (_kmh / _maxKmh).clamp(0.0, 1.0),
-                        strokeWidth: 14,
-                        backgroundColor: scheme.surfaceContainerHighest,
-                      ),
+                width: 300,
+                height: 300,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: _kmh),
+                  duration: const Duration(milliseconds: 600),
+                  curve: Curves.easeOut,
+                  builder: (context, animated, child) => CustomPaint(
+                    painter: SpeedGaugePainter(
+                      speed: animated,
+                      labelColor: labelColor,
                     ),
-                    Column(
+                    child: child,
+                  ),
+                  child: Center(
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           _kmh.round().toString(),
                           style: const TextStyle(
-                              fontSize: 84, fontWeight: FontWeight.bold),
+                              fontSize: 64, fontWeight: FontWeight.bold),
                         ),
-                        const Text('km/jam', style: TextStyle(fontSize: 20)),
+                        const Text('km/jam', style: TextStyle(fontSize: 18)),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
               Text(_status, textAlign: TextAlign.center),
-              const Spacer(),
+              const SizedBox(height: 16),
               SwitchListTile(
                 title: const Text('Suara aktif'),
                 value: _voiceOn,
@@ -244,6 +240,7 @@ class _SpeedPageState extends State<SpeedPage> {
                   onChangeEnd: (_) => _applyRate(),
                 ),
               ),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
@@ -263,14 +260,115 @@ class _SpeedPageState extends State<SpeedPage> {
                   ),
                 ],
               ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Speedometer melingkar 0-150 km/jam, busur 270 derajat (celah di bawah).
+/// Gradasi: hijau di 0, kuning di 70, merah di 120 (tetap merah sampai 150).
+/// Bagian yang sudah tercapai berwarna penuh, sisanya transparan 40%.
+class SpeedGaugePainter extends CustomPainter {
+  SpeedGaugePainter({required this.speed, required this.labelColor});
+
+  final double speed; // km/jam
+  final Color labelColor;
+
+  static const double maxSpeed = 150;
+  static const double yellowAt = 70;
+  static const double redAt = 120;
+
+  static const double _startAngle = 3 * math.pi / 4; // 135 derajat (kiri bawah)
+  static const double _sweepAngle = 3 * math.pi / 2; // 270 derajat
+  static const double _strokeWidth = 16;
+
+  static const Color _green = Color(0xFF00C853);
+  static const Color _yellow = Color(0xFFFFD600);
+  static const Color _red = Color(0xFFFF1744);
+
+  Shader _gradientShader(Rect rect, {required int alpha}) {
+    return SweepGradient(
+      startAngle: 0,
+      endAngle: _sweepAngle,
+      colors: [
+        _green.withAlpha(alpha),
+        _yellow.withAlpha(alpha),
+        _red.withAlpha(alpha),
+        _red.withAlpha(alpha),
+      ],
+      stops: const [0.0, yellowAt / maxSpeed, redAt / maxSpeed, 1.0],
+      transform: const GradientRotation(_startAngle),
+    ).createShader(rect);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final arcRadius = size.shortestSide / 2 - _strokeWidth / 2 - 2;
+    final rect = Rect.fromCircle(center: center, radius: arcRadius);
+
+    // Skala penuh: gradasi dengan transparansi 40% (alpha 102 dari 255).
+    final faintPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..shader = _gradientShader(rect, alpha: 102);
+    canvas.drawArc(rect, _startAngle, _sweepAngle, false, faintPaint);
+
+    // Bagian yang sudah tercapai: gradasi penuh (tidak transparan).
+    final fraction = (speed / maxSpeed).clamp(0.0, 1.0);
+    final sweep = _sweepAngle * fraction;
+    if (sweep > 0.002) {
+      final solidPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = _strokeWidth
+        ..shader = _gradientShader(rect, alpha: 255);
+      canvas.drawArc(rect, _startAngle, sweep, false, solidPaint);
+    }
+
+    _drawTicksAndLabels(canvas, center, arcRadius);
+  }
+
+  void _drawTicksAndLabels(Canvas canvas, Offset center, double arcRadius) {
+    final tickOuter = arcRadius - _strokeWidth / 2 - 4;
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
+
+    for (var v = 0; v <= maxSpeed.toInt(); v += 10) {
+      final angle = _startAngle + _sweepAngle * (v / maxSpeed);
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      final major = v % 30 == 0;
+      final tickLength = major ? 12.0 : 6.0;
+
+      tickPaint
+        ..strokeWidth = major ? 2.5 : 1.5
+        ..color = labelColor.withAlpha(major ? 230 : 140);
+      canvas.drawLine(
+        center + dir * tickOuter,
+        center + dir * (tickOuter - tickLength),
+        tickPaint,
+      );
+
+      if (major) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '$v',
+            style: TextStyle(
+              color: labelColor.withAlpha(210),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final labelPos = center + dir * (tickOuter - 12 - 14);
+        tp.paint(canvas, labelPos - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant SpeedGaugePainter old) =>
+      old.speed != speed || old.labelColor != labelColor;
 }
