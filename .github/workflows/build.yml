@@ -52,7 +52,18 @@ jobs:
 
       - name: Buat ikon launcher
         working-directory: _app
-        run: dart run flutter_launcher_icons
+        run: |
+          flutter pub add --dev flutter_launcher_icons
+          cat > flutter_launcher_icons.yaml <<'EOF'
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "assets/icon/icon.png"
+            adaptive_icon_background: "#0D1B2A"
+            adaptive_icon_foreground: "assets/icon/icon_fg.png"
+            min_sdk_android: 33
+          EOF
+          dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
 
       - name: Bangun APK
         working-directory: _app
