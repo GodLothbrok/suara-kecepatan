@@ -14,7 +14,7 @@ class SuaraKecepatanApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Suara Kecepatan',
+      title: 'CebongSpeed',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
       home: const SpeedPage(),
@@ -117,7 +117,7 @@ class _SpeedPageState extends State<SpeedPage> {
       distanceFilter: 0,
       intervalDuration: const Duration(seconds: 1),
       foregroundNotificationConfig: const ForegroundNotificationConfig(
-        notificationTitle: 'Suara Kecepatan aktif',
+        notificationTitle: 'CebongSpeed aktif',
         notificationText: 'Membaca kecepatan dari GPS',
         enableWakeLock: true,
       ),
@@ -173,7 +173,7 @@ class _SpeedPageState extends State<SpeedPage> {
   Widget build(BuildContext context) {
     final labelColor = Theme.of(context).colorScheme.onSurface;
     return Scaffold(
-      appBar: AppBar(title: const Text('Suara Kecepatan')),
+      appBar: AppBar(title: const Text('CebongSpeed')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
