@@ -43,6 +43,8 @@ class _SpeedPageState extends State<SpeedPage> {
   int _intervalSec = 10;
   double _rate = 1.0; // kecepatan suara: 0.5x - 1.5x
   List<_VoiceOption> _voices = [];
+  int _totalVoices = 0;
+  String _voiceDebug = '';
   String _voiceName = ''; // '' = otomatis (suara bawaan bahasa Indonesia)
   String _status = 'Siap. Tekan MULAI.';
   DateTime _lastSpoken = DateTime.fromMillisecondsSinceEpoch(0);
@@ -63,6 +65,10 @@ class _SpeedPageState extends State<SpeedPage> {
         await _tts.awaitSpeakCompletion(true);
         _ttsReady = true;
         await _loadVoices();
+        if (_voices.isEmpty) {
+          await Future.delayed(const Duration(seconds: 1));
+          await _loadVoices();
+        }
       } else {
         _status = 'Suara bahasa Indonesia belum terpasang di HP ini. '
             'Pasang data suara Indonesia di pengaturan Text-to-speech.';
@@ -77,26 +83,58 @@ class _SpeedPageState extends State<SpeedPage> {
   Future<void> _loadVoices() async {
     try {
       final raw = await _tts.getVoices;
-      final found = <Map<String, String>>[];
+      final all = <Map<String, String>>[];
       if (raw is List) {
         for (final v in raw) {
           if (v is! Map) continue;
-          final name = '${v['name']}';
-          final locale = '${v['locale']}';
-          final l = locale.toLowerCase().replaceAll('_', '-');
-          if (l == 'id' || l.startsWith('id-') || l.startsWith('in-')) {
-            found.add({'name': name, 'locale': locale});
-          }
+          all.add({'name': '${v['name']}', 'locale': '${v['locale']}'});
         }
       }
-      found.sort((a, b) => a['name']!.compareTo(b['name']!));
+      _totalVoices = all.length;
+
+      bool isIndonesian(Map<String, String> v) {
+        final loc = v['locale']!.toLowerCase().replaceAll('_', '-');
+        final name = v['name']!.toLowerCase();
+        return loc == 'id' ||
+            loc == 'in' ||
+            loc == 'ind' ||
+            loc.startsWith('id-') ||
+            loc.startsWith('in-') ||
+            loc.startsWith('ind-') ||
+            name.startsWith('id-') ||
+            name.startsWith('in-') ||
+            name.contains('indonesia');
+      }
+
+      final found = all.where(isIndonesian).toList()
+        ..sort((a, b) => a['name']!.compareTo(b['name']!));
       _voices = [
         for (var i = 0; i < found.length; i++)
           _VoiceOption.from(i + 1, found[i]['name']!, found[i]['locale']!),
       ];
-    } catch (_) {
+
+      // Info diagnostik: contoh beberapa suara yang dikembalikan HP.
+      if (raw == null) {
+        _voiceDebug = 'HP mengembalikan null untuk daftar suara.';
+      } else if (all.isEmpty) {
+        _voiceDebug = 'HP mengembalikan daftar kosong.';
+      } else {
+        final sample = all
+            .take(6)
+            .map((v) => v['name']! + ' (' + v['locale']! + ')')
+            .join('; ');
+        _voiceDebug = 'Contoh: ' + sample;
+      }
+    } catch (e) {
       _voices = [];
+      _totalVoices = 0;
+      _voiceDebug = 'Error membaca daftar suara: $e';
     }
+  }
+
+  Future<void> _reloadVoices() async {
+    await _loadVoices();
+    if (mounted) setState(() {});
   }
 
   Future<void> _selectVoice(String name) async {
@@ -278,8 +316,26 @@ class _SpeedPageState extends State<SpeedPage> {
               ListTile(
                 title: const Text('Suara'),
                 subtitle: _voices.isEmpty
-                    ? const Text(
-                        'Daftar suara tidak terdeteksi. Memakai suara bawaan.')
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Suara Indonesia tidak terdeteksi '
+                            '(total suara di HP: $_totalVoices). '
+                            'Memakai suara bawaan.',
+                          ),
+                          if (_voiceDebug.isNotEmpty)
+                            Text(
+                              _voiceDebug,
+                              style: const TextStyle(
+                                  fontSize: 11, color: Colors.white54),
+                            ),
+                          TextButton(
+                            onPressed: _reloadVoices,
+                            child: const Text('Muat ulang daftar suara'),
+                          ),
+                        ],
+                      )
                     : DropdownButton<String>(
                         isExpanded: true,
                         itemHeight: 64,
