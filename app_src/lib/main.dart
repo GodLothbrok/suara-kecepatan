@@ -47,6 +47,7 @@ class _SpeedPageState extends State<SpeedPage> {
   List<_VoiceOption> _voices = [];
   int _totalVoices = 0;
   String _voiceDebug = '';
+  bool _paused = false; // true = perjalanan dijeda (GPS dimatikan sementara)
   bool _batteryOk = true; // false = masih dibatasi optimasi baterai
   TripStats? _trip; // perjalanan yang sedang berjalan
   TripStats? _lastTrip; // perjalanan terakhir yang tersimpan
@@ -77,6 +78,7 @@ class _SpeedPageState extends State<SpeedPage> {
           await Future.delayed(const Duration(seconds: 1));
           await _loadVoices();
         }
+        await _restoreVoice();
       } else {
         _status = 'Suara bahasa Indonesia belum terpasang di HP ini. '
             'Pasang data suara Indonesia di pengaturan Text-to-speech.';
@@ -142,7 +144,31 @@ class _SpeedPageState extends State<SpeedPage> {
 
   Future<void> _reloadVoices() async {
     await _loadVoices();
+    if (_voiceName.isEmpty) await _restoreVoice();
     if (mounted) setState(() {});
+  }
+
+  static const String _voicePrefKey = 'voice_name_v1';
+
+  Future<void> _saveVoice(String name) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_voicePrefKey, name);
+    } catch (_) {}
+  }
+
+  /// Pulihkan suara yang dipilih terakhir kali (jika masih terpasang di HP).
+  Future<void> _restoreVoice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_voicePrefKey) ?? '';
+      if (saved.isEmpty) return;
+      final i = _voices.indexWhere((v) => v.name == saved);
+      if (i < 0) return; // suara sudah tidak ada: tetap pakai bawaan
+      await _tts.setVoice({'name': _voices[i].name, 'locale': _voices[i].locale});
+      await _tts.setSpeechRate(_ttsRate(_rate));
+      _voiceName = saved;
+    } catch (_) {}
   }
 
   Future<void> _selectVoice(String name) async {
@@ -155,6 +181,7 @@ class _SpeedPageState extends State<SpeedPage> {
         final opt = _voices.firstWhere((v) => v.name == name);
         await _tts.setVoice({'name': opt.name, 'locale': opt.locale});
       }
+      await _saveVoice(name);
       await _tts.setSpeechRate(_ttsRate(_rate));
       await _tts.stop();
       _speaking = false;
@@ -213,10 +240,11 @@ class _SpeedPageState extends State<SpeedPage> {
     await _loadLast();
   }
 
-  Future<void> _start() async {
+  /// Cek GPS dan izin. Mengembalikan true jika siap dipakai.
+  Future<bool> _prepareLocation() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       setState(() => _status = 'GPS mati. Aktifkan lokasi lalu coba lagi.');
-      return;
+      return false;
     }
 
     var perm = await Geolocator.checkPermission();
@@ -227,12 +255,15 @@ class _SpeedPageState extends State<SpeedPage> {
         perm == LocationPermission.deniedForever) {
       setState(() => _status =
           'Izin lokasi ditolak. Aktifkan manual di Pengaturan > Aplikasi.');
-      return;
+      return false;
     }
 
     // Android 13+: notifikasi diperlukan agar layanan latar belakang terlihat.
     await Permission.notification.request();
+    return true;
+  }
 
+  Future<void> _listen() async {
     final settings = AndroidSettings(
       accuracy: LocationAccuracy.bestForNavigation,
       distanceFilter: 0,
@@ -250,6 +281,11 @@ class _SpeedPageState extends State<SpeedPage> {
       _onPosition,
       onError: (e) => setState(() => _status = 'Error GPS: $e'),
     );
+  }
+
+  Future<void> _start() async {
+    if (!await _prepareLocation()) return;
+    await _listen();
 
     final startedAt = DateTime.now();
     _lastSave = startedAt;
@@ -257,6 +293,45 @@ class _SpeedPageState extends State<SpeedPage> {
       _trip = TripStats(
           id: startedAt.millisecondsSinceEpoch, startedAt: startedAt);
       _running = true;
+      _paused = false;
+      _status = 'Mencari sinyal GPS...';
+    });
+  }
+
+  /// Jeda: GPS dimatikan sementara (hemat baterai), suara berhenti, dan
+  /// waktu istirahat tidak dihitung. Perjalanan yang sama bisa dilanjutkan.
+  Future<void> _pause() async {
+    if (!_running || _paused) return;
+    await _sub?.cancel();
+    _sub = null;
+    await _tts.stop();
+    _speaking = false;
+
+    final t = _trip;
+    if (t != null) {
+      t.pause(DateTime.now());
+      // Simpan segera: tanpa layanan latar belakang, aplikasi bisa saja
+      // dimatikan sistem saat dijeda.
+      if (t.sampleCount > 0) await TripStore.upsert(t);
+    }
+    if (!mounted) return;
+    setState(() {
+      _paused = true;
+      _kmh = 0;
+      _status = 'Dijeda. Perhitungan berhenti sementara.';
+    });
+  }
+
+  Future<void> _resume() async {
+    if (!_running || !_paused) return;
+    if (!await _prepareLocation()) return;
+    final now = DateTime.now();
+    _trip?.resume(now);
+    _lastSave = now;
+    await _listen();
+    if (!mounted) return;
+    setState(() {
+      _paused = false;
       _status = 'Mencari sinyal GPS...';
     });
   }
@@ -276,6 +351,7 @@ class _SpeedPageState extends State<SpeedPage> {
     if (!mounted) return;
     setState(() {
       _running = false;
+      _paused = false;
       _trip = null;
       _kmh = 0;
       _status = saved ? 'Berhenti. Perjalanan tersimpan.' : 'Berhenti.';
@@ -283,6 +359,7 @@ class _SpeedPageState extends State<SpeedPage> {
   }
 
   void _onPosition(Position p) {
+    if (_paused) return;
     var kmh = p.speed * 3.6; // m/s -> km/jam
     if (kmh < 1) kmh = 0; // redam fluktuasi saat diam
     final now = DateTime.now();
@@ -492,12 +569,25 @@ class _SpeedPageState extends State<SpeedPage> {
                   ),
                 ],
               ),
+              if (_running) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _paused ? _resume : _pause,
+                    icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+                    label: Text(_paused ? 'LANJUTKAN' : 'JEDA'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 28),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   _running
-                      ? 'Statistik perjalanan (berjalan)'
+                      ? (_paused
+                          ? 'Statistik perjalanan (dijeda)'
+                          : 'Statistik perjalanan (berjalan)')
                       : 'Perjalanan terakhir',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
@@ -706,8 +796,11 @@ class TripStats {
   double? altMax;
   double? altMin;
   int sampleCount = 0;
+  int pausedMs = 0; // total waktu istirahat yang tidak dihitung
 
   // Bahan hitung (tidak disimpan).
+  DateTime? _pausedAt;
+  int _pendingPauseMs = 0;
   double _speedTimeSum = 0; // km/jam x detik
   double _seconds = 0;
   DateTime? _lastTick;
@@ -715,7 +808,24 @@ class TripStats {
   double? _altFirst;
   int _altCount = 0;
 
-  Duration get duration => endedAt.difference(startedAt);
+  Duration get duration {
+    final ms = endedAt.difference(startedAt).inMilliseconds - pausedMs;
+    return Duration(milliseconds: ms < 0 ? 0 : ms);
+  }
+
+  void pause(DateTime now) {
+    _pausedAt ??= now;
+    _lastTick = null;
+  }
+
+  void resume(DateTime now) {
+    final p = _pausedAt;
+    if (p != null) {
+      _pendingPauseMs += now.difference(p).inMilliseconds;
+      _pausedAt = null;
+    }
+    _lastTick = null; // celah waktu istirahat tidak masuk rata-rata
+  }
 
   void addSample({
     required double kmh,
@@ -724,6 +834,10 @@ class TripStats {
   }) {
     sampleCount++;
     endedAt = now;
+    if (_pendingPauseMs > 0) {
+      pausedMs += _pendingPauseMs; // dicatat saat data baru masuk
+      _pendingPauseMs = 0;
+    }
     if (kmh > maxKmh) maxKmh = kmh;
 
     // Rata-rata berbobot waktu, termasuk saat berhenti.
@@ -765,6 +879,7 @@ class TripStats {
         'endedAt': endedAt.millisecondsSinceEpoch,
         'maxKmh': maxKmh,
         'avgKmh': avgKmh,
+        'pausedMs': pausedMs,
         'altStart': altStart,
         'altEnd': altEnd,
         'altMax': altMax,
@@ -780,6 +895,7 @@ class TripStats {
     t.endedAt = DateTime.fromMillisecondsSinceEpoch((j['endedAt'] as num).toInt());
     t.maxKmh = d('maxKmh') ?? 0;
     t.avgKmh = d('avgKmh') ?? 0;
+    t.pausedMs = (j['pausedMs'] as num?)?.toInt() ?? 0;
     t.altStart = d('altStart');
     t.altEnd = d('altEnd');
     t.altMax = d('altMax');
