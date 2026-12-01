@@ -47,6 +47,8 @@ class _SpeedPageState extends State<SpeedPage> {
   List<_VoiceOption> _voices = [];
   int _totalVoices = 0;
   String _voiceDebug = '';
+  bool _priorityOn = true; // turunkan volume media lain saat suara berbicara
+  double _ttsVolume = 1.0; // volume suara TTS: 0.5 - 1.0
   bool _paused = false; // true = perjalanan dijeda (GPS dimatikan sementara)
   bool _batteryOk = true; // false = masih dibatasi optimasi baterai
   TripStats? _trip; // perjalanan yang sedang berjalan
@@ -66,11 +68,13 @@ class _SpeedPageState extends State<SpeedPage> {
 
   Future<void> _initTts() async {
     try {
+      await _loadAudioPrefs();
       final available = await _tts.isLanguageAvailable('id-ID');
       if (available == true || available == 1) {
         await _tts.setLanguage('id-ID');
         await _tts.setSpeechRate(_ttsRate(_rate));
-        await _tts.setVolume(1.0);
+        await _tts.setVolume(_ttsVolume);
+        if (_priorityOn) await _applyNavigationAudio();
         await _tts.awaitSpeakCompletion(true);
         _ttsReady = true;
         await _loadVoices();
@@ -148,6 +152,49 @@ class _SpeedPageState extends State<SpeedPage> {
     if (mounted) setState(() {});
   }
 
+  static const String _priorityPrefKey = 'priority_on_v1';
+  static const String _volumePrefKey = 'tts_volume_v1';
+
+  Future<void> _loadAudioPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _priorityOn = prefs.getBool(_priorityPrefKey) ?? true;
+      final v = prefs.getDouble(_volumePrefKey) ?? 1.0;
+      _ttsVolume = v.clamp(0.5, 1.0).toDouble();
+    } catch (_) {}
+  }
+
+  Future<void> _saveAudioPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_priorityPrefKey, _priorityOn);
+      await prefs.setDouble(_volumePrefKey, _ttsVolume);
+    } catch (_) {}
+  }
+
+  // Suara diperlakukan seperti petunjuk navigasi (dipakai Google Maps), supaya
+  // sistem memperlakukannya sebagai suara prioritas di atas media lain.
+  Future<void> _applyNavigationAudio() async {
+    try {
+      await _tts.setAudioAttributesForNavigation();
+    } catch (_) {}
+  }
+
+  Future<void> _setPriority(bool on) async {
+    setState(() => _priorityOn = on);
+    if (on && _ttsReady) await _applyNavigationAudio();
+    await _saveAudioPrefs();
+  }
+
+  Future<void> _applyVolume() async {
+    if (_ttsReady) {
+      try {
+        await _tts.setVolume(_ttsVolume);
+      } catch (_) {}
+    }
+    await _saveAudioPrefs();
+  }
+
   static const String _voicePrefKey = 'voice_name_v1';
 
   Future<void> _saveVoice(String name) async {
@@ -205,7 +252,7 @@ class _SpeedPageState extends State<SpeedPage> {
     if (!_ttsReady || _speaking) return;
     _speaking = true;
     try {
-      await _tts.speak(text);
+      await _tts.speak(text, focus: _priorityOn);
     } finally {
       _speaking = false;
     }
@@ -535,6 +582,27 @@ class _SpeedPageState extends State<SpeedPage> {
                         ],
                         onChanged: (v) => _selectVoice(v ?? ''),
                       ),
+              ),
+              SwitchListTile(
+                title: const Text('Prioritaskan suara'),
+                subtitle: const Text(
+                    'Turunkan volume media lain (misalnya YouTube) saat '
+                    'kecepatan diucapkan.'),
+                value: _priorityOn,
+                onChanged: _setPriority,
+              ),
+              ListTile(
+                title: Text('Volume suara: ${(_ttsVolume * 100).round()}%'),
+                subtitle: Slider(
+                  value: _ttsVolume,
+                  min: 0.5,
+                  max: 1.0,
+                  divisions: 10,
+                  label: '${(_ttsVolume * 100).round()}%',
+                  onChanged: (v) => setState(() =>
+                      _ttsVolume = double.parse(v.toStringAsFixed(2))),
+                  onChangeEnd: (_) => _applyVolume(),
+                ),
               ),
               ListTile(
                 title: Text('Kecepatan suara: ${_rate.toStringAsFixed(1)}x'),
