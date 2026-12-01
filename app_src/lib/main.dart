@@ -3,12 +3,53 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const SuaraKecepatanApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Bar status dan navigasi hitam agar menyatu dengan layar AMOLED.
+  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    systemNavigationBarColor: Colors.black,
+    systemNavigationBarIconBrightness: Brightness.light,
+  ));
+  runApp(const SuaraKecepatanApp());
+}
+
+/// Tema AMOLED: latar hitam murni (piksel mati = hemat baterai dan kontras
+/// maksimal), permukaan dibuat abu sangat gelap, teks sedikit lembut.
+ThemeData _amoledTheme() {
+  final base = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF00C8AA),
+    brightness: Brightness.dark,
+  );
+  final scheme = base.copyWith(
+    surface: Colors.black,
+    onSurface: const Color(0xFFEAEAEA),
+    surfaceContainerLowest: Colors.black,
+    surfaceContainerLow: const Color(0xFF0E0E0E),
+    surfaceContainer: const Color(0xFF121212),
+    surfaceContainerHigh: const Color(0xFF161616),
+    surfaceContainerHighest: const Color(0xFF1C1C1C),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: Colors.black,
+    canvasColor: const Color(0xFF121212), // latar menu dropdown
+    dividerColor: Colors.white12,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.black,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+    ),
+  );
+}
 
 class SuaraKecepatanApp extends StatelessWidget {
   const SuaraKecepatanApp({super.key});
@@ -18,7 +59,7 @@ class SuaraKecepatanApp extends StatelessWidget {
     return MaterialApp(
       title: 'CebongSpeed',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true),
+      theme: _amoledTheme(),
       home: const SpeedPage(),
     );
   }
