@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Ambil kode
         uses: actions/checkout@v4
-        
+
       - name: Periksa berkas sumber
         run: |
           echo "Branch : $GITHUB_REF_NAME"
@@ -46,6 +46,7 @@ jobs:
           mkdir -p _app/assets
           cp -r app_src/assets/icon _app/assets/icon
           cp app_src/AndroidManifest.xml _app/android/app/src/main/AndroidManifest.xml
+          cp app_src/styles.xml _app/android/app/src/main/res/values/styles.xml
 
       - name: Tampilkan ID aplikasi
         run: grep -rn "applicationId\|namespace" _app/android/app/build.gradle* || true
